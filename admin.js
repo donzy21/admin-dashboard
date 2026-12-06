@@ -125,9 +125,9 @@ async function ensureApiResolved(force = false) {
 }
 
 // Debug logging
-console.log('🔧 Admin Dashboard Initialized');
-console.log('📡 API URL:', API_URL);
-console.log('🌐 Backend Base:', activeApiBaseUrl || API_URL);
+console.log('Admin Dashboard Initialized');
+console.log('API URL:', API_URL);
+console.log('Backend Base:', activeApiBaseUrl || API_URL);
 
 function apiUrl(path) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -435,10 +435,10 @@ const entityConfigs = {
       },
       {
         key: 'products',
-        label: 'Products',
+        label: 'Banner scope',
         render: (promo) => {
           const ids = Array.isArray(promo.productIds) ? promo.productIds : [];
-          return escapeHtml(ids.length ? ids.join(', ') : 'All products');
+          return escapeHtml(ids.length ? `${ids.length} selected product(s)` : 'Top banner only');
         }
       },
       {
@@ -466,7 +466,7 @@ const entityConfigs = {
     fields: [
       { key: 'title', label: 'Title', type: 'text', required: true },
       { key: 'description', label: 'Description', type: 'textarea', full: true },
-      { key: 'productIds', label: 'Product IDs (comma separated)', type: 'textarea', full: true },
+      { key: 'productIds', label: 'Product IDs (comma separated, optional; empty = top banner only)', type: 'textarea', full: true },
       { key: 'productLink', label: 'Product link', type: 'url', full: true },
       { key: 'bannerImage', label: 'Image URL', type: 'url', full: true },
       { key: 'discountPercent', label: 'Discount %', type: 'number' },
@@ -1464,6 +1464,19 @@ function renderEditorForm(entityKey, mode, item = null) {
   const productLinkField = editorForm.querySelector('[name="productLink"]');
   const previewField = imageField || promotionImageField || productLinkField;
   if (previewField) {
+    const existingUpload = editorForm.querySelector('[name="imageUpload"]');
+    if (existingUpload) existingUpload.remove();
+
+    const uploadGroup = document.createElement('div');
+    uploadGroup.className = 'field-group full';
+    uploadGroup.innerHTML = `
+      <label for="field-image-upload">Upload Image to Cloudinary</label>
+      <input id="field-image-upload" type="file" name="imageUpload" accept="image/*">
+      <small id="image-upload-status" class="field-help">Or enter an image URL above.</small>
+    `;
+
+    imageField?.closest('.field-group')?.insertAdjacentElement('afterend', uploadGroup);
+
     imagePreviewWrap.style.display = 'block';
     const updatePreview = () => {
       imagePreview.src = (promotionImageField?.value || imageField?.value || productLinkField?.value || '').trim();
@@ -1624,7 +1637,7 @@ function extractCollection(raw) {
   if (Array.isArray(raw)) return raw;
   if (!raw || typeof raw !== 'object') return [];
 
-  const candidateKeys = ['data', 'items', 'rows', 'results', 'orders', 'riders', 'docs', 'applications', 'messages', 'chatMessages'];
+  const candidateKeys = ['data', 'items', 'rows', 'results', 'orders', 'riders', 'promotions', 'docs', 'applications', 'messages', 'chatMessages'];
 
   for (const key of candidateKeys) {
     if (Array.isArray(raw[key])) {
@@ -1787,6 +1800,47 @@ async function handleSaveEditor() {
   }
 
   setEditorBusy(true);
+
+  if (state.entity === 'products') {
+    const imageUpload = editorForm.querySelector('[name="imageUpload"]');
+    const uploadFile = imageUpload?.files?.[0];
+
+    if (uploadFile) {
+      const formData = new FormData();
+
+      try {
+        await ensureApiResolved();
+        const configResponse = await fetch(apiUrl('/api/upload-config'));
+        const configBody = await configResponse.json().catch(() => ({}));
+
+        if (!configResponse.ok) {
+          throw new Error(configBody.message || 'Cloudinary upload is not configured');
+        }
+
+        formData.append('file', uploadFile);
+        formData.append('upload_preset', configBody.uploadPreset);
+
+        const uploadResponse = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(configBody.cloudName)}/image/upload`,
+          { method: 'POST', body: formData }
+        );
+        const uploadBody = await uploadResponse.json().catch(() => ({}));
+
+        if (!uploadResponse.ok) {
+          throw new Error(uploadBody.error?.message || 'Cloudinary upload failed');
+        }
+
+        payload.image = String(uploadBody.secure_url || '').trim();
+        if (!payload.image) throw new Error('Cloudinary did not return an image URL');
+      } catch (err) {
+        editorError.textContent = err.message || 'Image upload failed.';
+        editorError.style.display = 'block';
+        setEditorBusy(false);
+        showGlobalNotice(editorError.textContent, 'error');
+        return;
+      }
+    }
+  }
 
   const result = await requestWithFallback({
     paths,
@@ -2684,7 +2738,7 @@ function getRiderReferenceCandidates(rider, preferredId = '') {
 function initializeSocket() {
   // Don't reinitialize if already connected
   if (chatState.socket && chatState.socket.connected) {
-    console.log('✓ Socket already connected');
+    console.log('Socket already connected');
     return;
   }
 
@@ -2715,7 +2769,7 @@ function initializeSocket() {
     chatState.joinedReference = '';
     chatState.boundReference = '';
     chatState.joinedReferences.clear();
-    console.log('✓ Socket.io connected');
+    console.log('Socket.io connected');
     updateChatConnectionStatus();
     updateRegistrationConnectionStatus();
 
@@ -2726,7 +2780,7 @@ function initializeSocket() {
 
   chatState.socket.on('disconnect', () => {
     chatState.connected = false;
-    console.warn('✗ Socket.io disconnected');
+    console.warn('Socket.io disconnected');
     updateChatConnectionStatus();
     updateRegistrationConnectionStatus();
     startChatPolling();
@@ -2907,7 +2961,7 @@ async function loadChatRiders() {
     if (chatState.connected) {
       subscribeToKnownRiderRooms().catch(() => {});
     }
-    console.log('✓ Loaded chat riders from:', result.path);
+    console.log('Loaded chat riders from:', result.path);
   } catch (err) {
     console.error('Error loading chat riders:', err);
     const ridersList = document.getElementById('chat-riders-list');
@@ -3306,7 +3360,7 @@ function initializeRegistrationSocket() {
     }
   });
 
-  console.log('✓ Registration socket listeners configured');
+  console.log('Registration socket listeners configured');
 }
 
 async function loadPendingRegistrations() {
@@ -3336,7 +3390,7 @@ async function loadPendingRegistrations() {
     registrationState.unreadCount = 0;
     updatePendingBadge();
     renderRegistrations();
-    console.log('✓ Loaded pending registrations from:', result.path, registrationState.pendingRiders.length, 'pending');
+    console.log('Loaded pending registrations from:', result.path, registrationState.pendingRiders.length, 'pending');
   } catch (err) {
     console.error('Error loading pending registrations:', err);
     const regList = document.getElementById('registrations-list');
@@ -3412,10 +3466,10 @@ function renderRegistrations() {
 
           <div class="registration-actions">
             <button class="approval-btn approve" onclick="approveRider('${escapeHtml(riderId)}', this)">
-              ✓ Approve
+              Approve
             </button>
             <button class="approval-btn reject" onclick="rejectRider('${escapeHtml(riderId)}', this)">
-              ✕ Reject
+              Reject
             </button>
           </div>
         </div>
@@ -3507,7 +3561,7 @@ async function updateRiderRegistration(riderId, status, buttonEl) {
 
     // Add to audit log
     addAuditLog(status === 'approved' ? 'APPROVE' : 'REJECT', 'riders', `${riderName} - ${status}`);
-    console.log(`✓ Rider updated successfully via ${result.path}`);
+    console.log(`Rider updated successfully via ${result.path}`);
   } catch (err) {
     console.error('Error updating rider status:', err);
     showGlobalNotice(`Error: ${err.message}`, 'error');
