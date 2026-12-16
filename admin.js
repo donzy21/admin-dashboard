@@ -355,7 +355,7 @@ const entityConfigs = {
     title: 'Orders',
     searchKeys: ['reference', 'status', 'customer.name', 'customer.phone'],
     listPaths: ['/api/orders'],
-    updatePaths: (id) => [`/api/admin/orders/${id}`, `/api/orders/${id}`],
+    updatePaths: (id) => [`/api/orders/${id}/status`],
     canCreate: false,
     canEdit: true,
     canDelete: false,
