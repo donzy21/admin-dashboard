@@ -1940,3 +1940,47 @@ textarea:focus-visible {
     align-self: stretch;
   }
 }
+
+.order-track-card {
+  width: min(100%, 900px);
+  max-width: 900px;
+}
+
+.order-track-reference {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.order-track-status {
+  margin: 0 0 10px;
+  color: #334155;
+  font-size: 13px;
+}
+
+.order-track-map {
+  height: min(62vh, 520px);
+  min-height: 300px;
+  overflow: hidden;
+  border: 1px solid #dbe5ef;
+  border-radius: 10px;
+  background: #e2e8f0;
+}
+
+.order-track-updated {
+  margin: 10px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.expanded-order-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 560px) {
+  .order-track-map {
+    height: 55vh;
+    min-height: 260px;
+  }
+}

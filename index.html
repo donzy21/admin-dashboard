@@ -6,6 +6,7 @@
   <title>Admin Dashboard - Global Sports</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121c26'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%2300d49a' stroke-width='4'/%3E%3Ctext x='32' y='39' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' font-size='22' font-weight='700' fill='%23e8f0f7'%3EGS%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 </head>
 <body>
   <div class="container">
@@ -247,7 +248,23 @@
     </div>
   </div>
 
+  <div id="order-track-modal" class="editor-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="order-track-title">
+    <div class="editor-card order-track-card">
+      <div class="editor-header">
+        <div>
+          <h3 id="order-track-title">Live delivery tracking</h3>
+          <p id="order-track-reference" class="order-track-reference"></p>
+        </div>
+        <button id="close-order-track-btn" class="close-editor-btn" type="button" aria-label="Close live tracking">x</button>
+      </div>
+      <p id="order-track-status" class="order-track-status" role="status" aria-live="polite">Loading latest rider location...</p>
+      <div id="order-track-map" class="order-track-map" aria-label="Live rider and customer map"></div>
+      <p id="order-track-updated" class="order-track-updated"></p>
+    </div>
+  </div>
+
   <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="admin.js?v=cloudinary-20261206"></script>
 </body>
 </html>

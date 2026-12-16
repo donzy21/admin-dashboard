@@ -223,6 +223,18 @@ const state = {
   auditLogs: []
 };
 
+const orderTracking = {
+  reference: '',
+  timer: null,
+  map: null,
+  customerMarker: null,
+  riderMarker: null,
+  routeLayer: null,
+  lastRouteKey: '',
+  requestId: 0,
+  routeRequestId: 0
+};
+
 const entityConfigs = {
   products: {
     title: 'Products',
@@ -816,6 +828,9 @@ function buildOrderDetailRow(order) {
     : '<div class="expanded-empty">No items found.</div>';
 
   const customer = order?.customer || {};
+  const trackAction = isValidTrackingLocation(customer.location)
+    ? `<button type="button" class="secondary-btn" data-action="track-order" data-id="${escapeHtml(getItemId(order) || '')}">Track live map</button>`
+    : '';
   return `
     <div class="expanded-order-panel">
       <div class="expanded-order-grid">
@@ -825,12 +840,160 @@ function buildOrderDetailRow(order) {
         <div><span>Status</span><strong>${escapeHtml(order.status || '-')}</strong></div>
         <div class="expanded-wide"><span>Address</span><strong>${escapeHtml(customer.address || customer.location?.address || '-')}</strong></div>
       </div>
+      ${trackAction ? `<div class="expanded-order-actions">${trackAction}</div>` : ''}
       <div class="expanded-items-block">
         <h4>Items</h4>
         ${itemsMarkup}
       </div>
     </div>
   `;
+}
+
+function isValidTrackingLocation(location) {
+  if (!location || location.lat == null || location.lng == null) return false;
+  const lat = Number(location.lat);
+  const lng = Number(location.lng);
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+}
+
+async function openOrderTracking(id) {
+  const order = findRecordById(id);
+  if (!order?.reference || !isValidTrackingLocation(order.customer?.location)) return;
+
+  closeOrderTracking();
+  orderTracking.reference = String(order.reference);
+  document.getElementById('order-track-reference').textContent = `Order ${orderTracking.reference}`;
+  document.getElementById('order-track-status').textContent = 'Loading latest rider location...';
+  document.getElementById('order-track-updated').textContent = '';
+  document.getElementById('order-track-modal').style.display = 'flex';
+
+  await refreshOrderTracking();
+  if (orderTracking.reference) {
+    orderTracking.timer = setInterval(refreshOrderTracking, 5000);
+  }
+}
+
+function closeOrderTracking() {
+  if (orderTracking.timer) clearInterval(orderTracking.timer);
+  orderTracking.timer = null;
+  orderTracking.requestId += 1;
+  orderTracking.routeRequestId += 1;
+  orderTracking.reference = '';
+  if (orderTracking.map) orderTracking.map.remove();
+  orderTracking.map = null;
+  orderTracking.customerMarker = null;
+  orderTracking.riderMarker = null;
+  orderTracking.routeLayer = null;
+  orderTracking.lastRouteKey = '';
+  document.getElementById('order-track-modal').style.display = 'none';
+}
+
+async function refreshOrderTracking() {
+  const reference = orderTracking.reference;
+  if (!reference) return;
+  const requestId = ++orderTracking.requestId;
+
+  try {
+    const response = await fetch(apiUrl(`/track/${encodeURIComponent(reference)}`), { cache: 'no-store' });
+    if (!response.ok) throw new Error(`Tracking request failed (${response.status})`);
+    const data = await response.json();
+    if (requestId !== orderTracking.requestId || reference !== orderTracking.reference) return;
+    renderOrderTracking(data);
+  } catch (err) {
+    if (requestId !== orderTracking.requestId) return;
+    document.getElementById('order-track-status').textContent = err.message || 'Could not load live rider location.';
+  }
+}
+
+function renderOrderTracking(data) {
+  const customerLocation = data.customerLocation;
+  if (!isValidTrackingLocation(customerLocation)) {
+    document.getElementById('order-track-status').textContent = 'This order has no valid customer map location.';
+    return;
+  }
+  if (!window.L) {
+    document.getElementById('order-track-status').textContent = 'The map library could not be loaded.';
+    return;
+  }
+
+  const customerLat = Number(customerLocation.lat);
+  const customerLng = Number(customerLocation.lng);
+  const customerPoint = [customerLat, customerLng];
+  const riderLocation = data.riderLocation;
+  const hasRiderLocation = isValidTrackingLocation(riderLocation);
+
+  if (!orderTracking.map) {
+    orderTracking.map = L.map('order-track-map').setView(customerPoint, 14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(orderTracking.map);
+  }
+
+  if (!orderTracking.customerMarker) {
+    orderTracking.customerMarker = L.marker(customerPoint).addTo(orderTracking.map).bindPopup('Customer delivery location');
+  } else {
+    orderTracking.customerMarker.setLatLng(customerPoint);
+  }
+
+  if (hasRiderLocation) {
+    const riderPoint = [Number(riderLocation.lat), Number(riderLocation.lng)];
+    if (!orderTracking.riderMarker) {
+      orderTracking.riderMarker = L.marker(riderPoint).addTo(orderTracking.map).bindPopup(`${data.riderName || 'Rider'} location`);
+    } else {
+      orderTracking.riderMarker.setLatLng(riderPoint);
+    }
+
+    orderTracking.map.fitBounds(L.latLngBounds(customerPoint, riderPoint), { padding: [32, 32], maxZoom: 15 });
+    const routeKey = [...customerPoint, ...riderPoint].map((value) => value.toFixed(3)).join(':');
+    if (routeKey !== orderTracking.lastRouteKey) {
+      orderTracking.lastRouteKey = routeKey;
+      drawAdminTrackingRoute(riderPoint, customerPoint, routeKey);
+    }
+
+    document.getElementById('order-track-status').textContent = `${data.riderName || 'Rider'} is on the way`;
+  } else {
+    if (orderTracking.riderMarker) orderTracking.map.removeLayer(orderTracking.riderMarker);
+    if (orderTracking.routeLayer) orderTracking.map.removeLayer(orderTracking.routeLayer);
+    orderTracking.riderMarker = null;
+    orderTracking.routeLayer = null;
+    orderTracking.lastRouteKey = '';
+    orderTracking.map.setView(customerPoint, 14);
+    document.getElementById('order-track-status').textContent = data.status === 'delivered'
+      ? 'Order delivered. No rider location is currently available.'
+      : 'Waiting for the rider to accept and share GPS location.';
+  }
+
+  const updatedAt = riderLocation?.updatedAt ? new Date(riderLocation.updatedAt) : null;
+  document.getElementById('order-track-updated').textContent = updatedAt && !Number.isNaN(updatedAt.valueOf())
+    ? `Last rider update: ${updatedAt.toLocaleString()}`
+    : 'Waiting for the first rider GPS update';
+  requestAnimationFrame(() => orderTracking.map?.invalidateSize());
+}
+
+async function drawAdminTrackingRoute(riderPoint, customerPoint, routeKey) {
+  const routeRequestId = ++orderTracking.routeRequestId;
+  if (orderTracking.routeLayer) orderTracking.map?.removeLayer(orderTracking.routeLayer);
+  orderTracking.routeLayer = null;
+
+  try {
+    const [riderLat, riderLng] = riderPoint;
+    const [customerLat, customerLng] = customerPoint;
+    const url = `https://router.project-osrm.org/route/v1/driving/${riderLng},${riderLat};${customerLng},${customerLat}?overview=full&geometries=geojson`;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Routing service returned ${response.status}`);
+    const data = await response.json();
+    if (!data.routes?.[0]?.geometry) throw new Error('No road route found');
+    if (routeRequestId !== orderTracking.routeRequestId || routeKey !== orderTracking.lastRouteKey || !orderTracking.map) return;
+    orderTracking.routeLayer = L.geoJSON(data.routes[0].geometry, {
+      style: { color: '#2563eb', weight: 5, opacity: 0.8 }
+    }).addTo(orderTracking.map);
+  } catch {
+    if (routeRequestId !== orderTracking.routeRequestId || routeKey !== orderTracking.lastRouteKey || !orderTracking.map) return;
+    orderTracking.routeLayer = L.polyline([riderPoint, customerPoint], {
+      color: '#2563eb', weight: 4, opacity: 0.75, dashArray: '8,6'
+    }).addTo(orderTracking.map);
+  }
 }
 
 function getFilteredRecords() {
@@ -2445,6 +2608,11 @@ managementTableBody.addEventListener('click', async (event) => {
   const id = button.dataset.id;
   if (!id || !state.entity) return;
 
+  if (action === 'track-order') {
+    await openOrderTracking(id);
+    return;
+  }
+
   if (action === 'toggle-expand') {
     toggleRowExpansion(id);
     return;
@@ -2463,6 +2631,16 @@ managementTableBody.addEventListener('click', async (event) => {
 
   if (action === 'delete') {
     await handleDelete(id);
+  }
+});
+
+document.getElementById('close-order-track-btn').addEventListener('click', closeOrderTracking);
+document.getElementById('order-track-modal').addEventListener('click', (event) => {
+  if (event.target.id === 'order-track-modal') closeOrderTracking();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && document.getElementById('order-track-modal').style.display !== 'none') {
+    closeOrderTracking();
   }
 });
 
